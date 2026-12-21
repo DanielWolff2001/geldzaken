@@ -106,6 +106,11 @@ input[type=checkbox]:checked::after{content:"✓";color:#fff;font-size:16px;font
 .item{display:grid;grid-template-columns:minmax(0,1fr) auto 32px;gap:4px 10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .item:last-child{border-bottom:0}
 .item .x{width:32px;height:40px;font-size:20px;color:var(--mut)}
+.item.i4{grid-template-columns:minmax(0,1fr) auto 36px 36px;gap:2px 4px}
+.item.i4 .x{width:36px;height:44px;display:grid;place-items:center;color:var(--ink)}
+.item.i4 .x svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.item.i4 .mut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+label.sm.mut select{margin-top:4px}
 .pot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;width:100%;text-align:left;padding:10px 0;border-bottom:1px solid var(--line)}
 .pot:last-child{border-bottom:0}
 .pot b.v{font-size:20px;font-weight:800;text-align:right}
@@ -177,6 +182,8 @@ const ECATS = [
   ['huis', 'Huis & spullen'], ['sport', 'Sport & gezondheid'], ['apps', 'Apps & eenmalige abonnementen'],
   ['rekeningen', 'Belastingen & rekeningen'], ['beleggen', 'Extra beleggen & sparen'], ['overig', 'Overig']
 ];
+const ICON_EDIT = '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg>';
+const ICON_DEL = '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>';
 const catName = id => (ECATS.find(c => c[0] === id) || ECATS[ECATS.length - 1])[1];
 const uid = () => Math.random().toString(36).slice(2, 10);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -235,6 +242,7 @@ function defaultState() {
     repayments: [],
     withdrawals: [],
     expenses: [],
+    extraIncome: [],
     lastBackup: null
   };
 }
@@ -256,7 +264,8 @@ function normalize(s) {
     loans: Array.isArray(s.loans) ? s.loans : [],
     repayments: Array.isArray(s.repayments) ? s.repayments : [],
     withdrawals: Array.isArray(s.withdrawals) ? s.withdrawals : [],
-    expenses: Array.isArray(s.expenses) ? s.expenses : []
+    expenses: Array.isArray(s.expenses) ? s.expenses : [],
+    extraIncome: Array.isArray(s.extraIncome) ? s.extraIncome : []
   };
   for (const k in out.months) {
     const m = out.months[k];
@@ -310,7 +319,10 @@ function budgetChanged(m) {
 const effAmt = (m, t) => m.amounts && m.amounts[t.id] != null ? m.amounts[t.id] : t.amount;
 const trEff = m => m.snap.transfers.reduce((s, t) => s + effAmt(m, t), 0);
 const adj = m => (m.lessons - m.snap.base) * m.snap.rate;
-const spendable = m => m.snap.inc - m.snap.exp - trEff(m) + adj(m);
+const keyOf = m => Object.keys(state.months).find(k => state.months[k] === m);
+const extraOf = k => state.extraIncome.filter(x => x.date && x.date.slice(0, 7) === k);
+const extraSp = k => sum(extraOf(k).filter(x => x.dest === 'spendable'));
+const spendable = m => m.snap.inc - m.snap.exp - trEff(m) + adj(m) + extraSp(keyOf(m));
 function checkItems(m) {
   return [{key: 'gezamenlijk', name: 'Gezamenlijke rekening', amount: m.snap.joint, fixed: true}]
     .concat(m.snap.transfers.map(t => ({key: t.id, name: t.name, amount: effAmt(m, t), planned: t.amount,
@@ -344,6 +356,7 @@ function loanCalc() {
   const ev = [];
   state.loans.forEach(l => ev.push({d: l.date, loan: true, a: num(l.amount), x: l}));
   state.repayments.forEach(r => ev.push({d: r.date, a: num(r.amount), x: r, manual: true}));
+  state.extraIncome.filter(x => state.repayPot && x.dest === state.repayPot).forEach(x => ev.push({d: x.date, a: num(x.amount), x, extra: true, k: x.date.slice(0, 7)}));
   for (const k of sortedKeys()) {
     const m = state.months[k];
     if (!state.repayPot || !m.checks[state.repayPot]) continue;
@@ -369,6 +382,7 @@ function potCalc() {
       const st = m.snap.transfers.find(x => x.id === t.id);
       if (st) inn += effAmt(m, st);
     }
+    inn += sum(state.extraIncome.filter(x => x.dest === t.id));
     if (t.id === state.repayPot) { out += sum(state.loans); inn += sum(state.repayments); }
     return {t, start, inn, out, bal: start + inn - out};
   });
@@ -388,6 +402,7 @@ function yearCalc(y) {
       if (m.checks[t.id]) r.pots[t.id].amt += effAmt(m, t);
     });
   }
+  r.extra = sum(state.extraIncome.filter(x => x.date && x.date.startsWith(y + '-')));
   r.cats = {};
   state.expenses.filter(e => e.date && e.date.startsWith(y + '-') && state.months[e.date.slice(0, 7)]).forEach(e => r.cats[e.cat] = (r.cats[e.cat] || 0) + num(e.amount));
   const lc = loanCalc();
@@ -476,7 +491,7 @@ function renderMonth() {
     return h + renderHistory();
   }
   const sp = spendable(m), a = adj(m), cum = running()[k];
-  const spent = spentOf(k), ex = expOf(k);
+  const spent = spentOf(k), ex = expOf(k), exS = extraSp(k), inc = extraOf(k).sort((a, b) => b.date.localeCompare(a.date) || num(b.t) - num(a.t));
   const diff = spent == null ? null : sp - spent;
   const checks = checkItems(m), done = checks.filter(c => m.checks[c.key]).length;
   const lag = state.tutoring.lag;
@@ -487,9 +502,17 @@ function renderMonth() {
   h += `<section class="blk">
     <p class="mut sm m0">Besteedbaar</p>
     <div class="big ${sp < 0 ? 'red' : ''}">${fmt(sp)}</div>
-    <p class="mut sm" style="margin:0 0 12px">${a ? `Basis ${fmt(sp - a)} <span class="num">${a > 0 ? '+' : '−'} ${fmt(Math.abs(a))}</span> bijles` : 'Volgens begroting'}</p>
+    <p class="mut sm" style="margin:0 0 12px">${a || exS ? `Basis ${fmt(sp - a - exS)}${a ? ` <span class="num">${a > 0 ? '+' : '−'} ${fmt(Math.abs(a))}</span> bijles` : ''}${exS ? ` <span class="num">+ ${fmt(exS)}</span> extra` : ''}` : 'Volgens begroting'}</p>
     <div class="row"><div class="l"><b>${esc(lessonsTitle)}</b><div class="mut sm">${esc(lessonsSub)}</div></div>
       <div class="stepper"><button class="ib" data-a="les" data-d="-1" aria-label="Eén les minder">−</button><output>${m.lessons}</output><button class="ib" data-a="les" data-d="1" aria-label="Eén les meer">+</button></div></div>
+  </section>
+  <section class="blk"><div class="hd"><h2>Extra inkomen</h2><button class="link acc" data-a="addInc">+ Toevoegen</button></div>
+    ${inc.length ? inc.map(x => `<div class="item i4">
+      <div><b>${esc(x.desc || 'Extra inkomen')}</b><div class="mut sm">${esc(dayLabel(x.date))} · ${esc(destLabel(x.dest))}</div></div>
+      <b class="num">${fmt(x.amount)}</b>
+      <button class="x" data-a="editInc" data-id="${esc(x.id)}" aria-label="Bewerken">${ICON_EDIT}</button>
+      <button class="x" data-a="delInc" data-id="${esc(x.id)}" aria-label="Verwijderen">${ICON_DEL}</button></div>`).join('')
+      : '<p class="empty m0">Geld dat buiten je vaste inkomen binnenkomt, zoals een nabetaling of teruggave.</p>'}
   </section>
   <section class="blk">
     ${ex.length ? `<div class="hd"><h2>Uitgegeven</h2><button class="link acc" data-a="tabExp">${ex.length} ${ex.length === 1 ? 'uitgave' : 'uitgaven'} ›</button></div>
@@ -568,6 +591,42 @@ function renderExp() {
     : `<section class="blk"><p class="empty m0">Nog geen uitgaven in ${esc(monthName(k))}. Tik op + om er een toe te voegen.</p></section>`;
   return h + `<button class="fab" data-a="addExp" aria-label="Uitgave toevoegen">+</button>`;
 }
+function destLabel(d) {
+  if (d === 'spendable') return 'besteedbaar';
+  const t = state.budget.transfers.find(t => t.id === d);
+  return 'naar ' + (t ? t.name : 'potje');
+}
+function incomeSheet(x) {
+  const isNew = !x, cur = curKey();
+  const defDate = ui.month === cur ? todayISO() : ui.month < cur ? lastDay(ui.month) : ui.month + '-01';
+  const open = state.loans.length ? loanCalc().open : 0;
+  const sel = x ? x.dest : 'spendable';
+  const opts = [['spendable', 'Besteedbaar deze maand']].concat(state.budget.transfers.map(t =>
+    [t.id, `Naar ${t.name}${t.id === state.repayPot && open > 0.004 ? ' (lost ook lening af)' : ''}`]));
+  const d = document.createElement('div'); d.className = 'dlg sheet';
+  d.innerHTML = `<div role="dialog" aria-modal="true"><div class="sh"><h2>${isNew ? 'Extra inkomen' : 'Extra inkomen bewerken'}</h2><button class="ib" data-r="0" aria-label="Sluiten">×</button></div>
+    <form class="form" id="if" novalidate>
+      <input id="i-desc" placeholder="Omschrijving, bijv. nabetaling" autocomplete="off" value="${esc(x ? x.desc : '')}">
+      <div class="money"><span>€</span><input id="i-amt" inputmode="decimal" placeholder="Bedrag" autocomplete="off" value="${x ? numStr(x.amount) : ''}"></div>
+      <label class="sm mut">Waar gaat het heen?
+        <select id="i-dest">${opts.map(([v, l]) => `<option value="${esc(v)}" ${sel === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+      <input type="date" id="i-date" aria-label="Datum ontvangen" value="${x ? x.date : defDate}">
+      <button class="btn pri wide" type="submit">${isNew ? 'Toevoegen' : 'Opslaan'}</button>
+    </form></div>`;
+  d.addEventListener('click', ev => { if (ev.target === d || ev.target.closest('[data-r="0"]')) d.remove(); });
+  d.querySelector('#if').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const amt = parseAmt(d.querySelector('#i-amt').value);
+    if (!(amt > 0)) { toast('Vul een bedrag in'); return; }
+    const rec = {date: d.querySelector('#i-date').value || todayISO(), desc: d.querySelector('#i-desc').value.trim(),
+      amount: Math.round(amt * 100) / 100, dest: d.querySelector('#i-dest').value};
+    if (isNew) state.extraIncome.push({id: uid(), t: Date.now(), ...rec}); else Object.assign(x, rec);
+    ensureMonth(rec.date.slice(0, 7));
+    save(); d.remove(); render(true); toast(isNew ? 'Extra inkomen toegevoegd' : 'Opgeslagen');
+  });
+  document.body.appendChild(d);
+  if (isNew) d.querySelector('#i-desc').focus();
+}
 function expenseSheet(e) {
   const isNew = !e, cur = curKey();
   const defDate = ui.month === cur ? todayISO() : ui.month < cur ? lastDay(ui.month) : ui.month + '-01';
@@ -614,7 +673,7 @@ function renderYear() {
     }).join('')}</div>` : ''}</section>
   ${catBars(r.cats, 'Uitgaven per categorie')}
   <section class="blk"><div class="hd"><h2>Inkomen en uitgaven</h2></div>
-    ${row('Inkomen', fmt(r.inc))}${row('Vaste lasten', '−' + fmt(r.exp))}${row('Besteedbaar', fmt(r.sp))}${row('Uitgegeven', fmt(r.spent))}</section>
+    ${row('Inkomen', fmt(r.inc))}${r.extra ? row('Extra inkomen', fmt(r.extra)) : ''}${row('Vaste lasten', '−' + fmt(r.exp))}${row('Besteedbaar', fmt(r.sp))}${row('Uitgegeven', fmt(r.spent))}</section>
   <section class="blk"><div class="hd"><h2>Bijlessen</h2></div>
     ${row('Lessen in totaal', r.lessons)}${row('Verschil met de basis', fmtS(r.lessonAdj), r.lessonAdj < 0 ? 'red' : '')}</section>
   <section class="blk"><div class="hd"><h2>Overgemaakt</h2><b class="num">${fmt(saved + r.joint)}</b></div>
@@ -649,6 +708,8 @@ function renderSave() {
   const repList = lc.reps.length ? [...lc.reps].sort((a, b) => b.d.localeCompare(a.d)).map(e => e.manual ? `<div class="item">
       <div><b>${esc(e.x.desc || 'Extra terugbetaling')}</b><div class="mut sm">${esc(dateLabel(e.d))}</div></div>
       <b class="num">${fmt(e.a)}</b><button class="x" data-a="delRow" data-kind="repayments" data-id="${esc(e.x.id)}" aria-label="Verwijderen">×</button></div>`
+    : e.extra ? `<div class="item"><div><b>${esc(e.x.desc || 'Extra inkomen')}</b><div class="mut sm">extra inkomen · ${esc(dateLabel(e.d))}${e.counted < e.a - 0.004 ? ` · ${fmt(e.counted)} van ${fmt(e.a)}` : ''}</div></div>
+      <b class="num">${fmt(e.counted)}</b><button class="x" data-a="goto" data-k="${e.k}" aria-label="Naar ${esc(monthName(e.k))}">›</button></div>`
     : `<div class="item"><div><b>Overboeking ${esc(monthName(e.k))}</b><div class="mut sm">via ${esc(repayT ? repayT.name : 'spaarrekening')}${e.counted < e.a - 0.004 ? ` · ${fmt(e.counted)} van ${fmt(e.a)}` : ''}</div></div>
       <b class="num">${fmt(e.counted)}</b><button class="x" data-a="goto" data-k="${e.k}" aria-label="Naar ${esc(monthName(e.k))}">›</button></div>`).join('') : `<div class="empty">Nog niets.</div>`;
   const wd = [...state.withdrawals].sort((a, b) => b.date.localeCompare(a.date));
@@ -830,6 +891,13 @@ app.addEventListener('click', async e => {
     case 'start': state.months[ui.month] = newMonth(); save(); render(); break;
     case 'tabExp': ui.tab = 'uitgaven'; render(); break;
     case 'addExp': expenseSheet(); break;
+    case 'addInc': incomeSheet(); break;
+    case 'editInc': { const x = state.extraIncome.find(x => x.id === b.dataset.id); if (x) incomeSheet(x); break; }
+    case 'delInc': {
+      const id = b.dataset.id, x = state.extraIncome.find(x => x.id === id);
+      undoable(`‘${(x && x.desc) || 'Extra inkomen'}’ verwijderd`, () => { state.extraIncome = state.extraIncome.filter(x => x.id !== id); });
+      break;
+    }
     case 'editExp': { const ex = state.expenses.find(x => x.id === b.dataset.id); if (ex) expenseSheet(ex); break; }
     case 'delExp': {
       const id = b.dataset.id, ex = state.expenses.find(x => x.id === id);
