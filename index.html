@@ -272,10 +272,10 @@ function normalize(s) {
     m.checks = m.checks || {}; m.amounts = m.amounts || {}; m.note = m.note || '';
   }
   const tr = out.budget.transfers;
-  if (!s.repayPot || !tr.some(t => t.id === s.repayPot)) {
-    const guess = tr.find(t => /spaar/i.test(t.name) && !/vakantie/i.test(t.name)) || tr[0];
-    out.repayPot = guess ? guess.id : null;
-  }
+  // Lenen van mezelf loopt altijd via de spaarrekening
+  const spaarPot = tr.find(t => /spaar/i.test(t.name) && !/vakantie/i.test(t.name));
+  if (spaarPot) out.repayPot = spaarPot.id;
+  else if (!s.repayPot || !tr.some(t => t.id === s.repayPot)) out.repayPot = tr[0] ? tr[0].id : null;
   return out;
 }
 let storageOK = true;
@@ -733,11 +733,10 @@ function renderSave() {
       <p class="mut sm m0">Nog terug te betalen</p>
       <div class="big ${open > 0.004 ? 'red' : ''}">${fmt(open)}</div>
       <div class="bar"><i style="width:${pct}%"></i></div>
-      <p class="mut sm num m0">${fmt(R)} van ${fmt(L)} terugbetaald</p>
+      <div class="row sm"><span class="l">Totaal geleend</span><span class="num">${fmt(L)}</span></div>
+      <div class="row sm"><span class="l">Al terugbetaald</span><span class="num">${fmt(R)}</span></div>
       ${plan ? `<p class="sm" style="margin:8px 0 0">${esc(plan)}</p>` : L > 0 && open <= 0.004 ? '<p class="sm" style="margin:8px 0 0">Alles is terugbetaald.</p>' : ''}
-      <label class="sm mut" style="display:block;margin-top:12px">Aflossen gaat via
-        <select id="repayPot">${state.budget.transfers.map(t => `<option value="${esc(t.id)}" ${t.id === state.repayPot ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
-      <p class="mut sm">Elke maand dat je deze overboeking afvinkt, telt het bedrag als aflossing. Het bedrag pas je per maand aan via het Maand-scherm.</p>
+      <p class="mut sm">Je leent van je ${esc(repayT ? repayT.name : 'spaarrekening')}. Als aflossing telt: elke maand dat je die overboeking afvinkt, je extra terugbetalingen en extra inkomen dat je erheen stuurt.</p>
     </section>
     <section class="blk thin">
       <div class="seg"><button class="${isLoan ? 'on' : ''}" data-a="mode" data-m="lening">Lening</button><button class="${!isLoan ? 'on' : ''}" data-a="mode" data-m="terug">Extra terugbetaling</button></div>

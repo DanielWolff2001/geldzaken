@@ -1,4 +1,4 @@
-const CACHE = 'geldzaken-v7';
+const CACHE = 'geldzaken-v8';
 const SHELL = ['./', './index.html', './manifest.json', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
